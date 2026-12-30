@@ -393,6 +393,9 @@ describe("assessQuota", () => {
     );
     const verdict = assessQuota("gemini-4-neon-high", dry, { neon: "Gemini Custom" }, 0, 20);
     expect(verdict.status).toBe("blocked");
+    if (verdict.status !== "blocked") throw new Error("expected a blocked verdict");
+    expect(verdict.pool).toBe("Gemini Models");
+    expect(verdict.remaining).toBe(0);
   });
 
   test("the account pool under the warn line warns", () => {

@@ -142,7 +142,7 @@ async function loadConfig(pluginOptions?: unknown): Promise<Config> {
         ? ((pluginOptions as Record<string, unknown>).configPath as string)
         : defaultConfigPath();
     const file = Bun.file(configPath);
-    if (file.size) {
+    if (await file.exists()) {
       fileConfig = parseConfig(await file.text());
     }
   } catch {
@@ -171,11 +171,20 @@ export function parseModels(text: string): ModelEntry[] {
   return models;
 }
 
-function fetchModels(): ModelEntry[] {
+async function fetchModels(): Promise<ModelEntry[]> {
   try {
-    const proc = Bun.spawnSync(["agy", "models"], { stdout: "pipe", stderr: "pipe" });
-    if (proc.exitCode !== 0) return [];
-    return parseModels(proc.stdout.toString());
+    const proc = Bun.spawn(["agy", "models"], {
+      stdout: "pipe",
+      stderr: "pipe",
+      signal: AbortSignal.timeout(15_000),
+    });
+    const [text, , exit] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (exit !== 0) return [];
+    return parseModels(text);
   } catch {
     return [];
   }
@@ -270,15 +279,21 @@ export function options(
   return lines.join("\n");
 }
 
-function fetchUsage(): UsageRow[] {
+async function fetchUsage(): Promise<UsageRow[]> {
   try {
-    const proc = Bun.spawnSync(["agy", "--print", "/usage"], {
+    const proc = Bun.spawn(["agy", "--print", "/usage"], {
       stdout: "pipe",
       stderr: "pipe",
       cwd: "/tmp",
+      signal: AbortSignal.timeout(15_000),
     });
-    if (proc.exitCode !== 0) return [];
-    return parseUsage(proc.stdout.toString());
+    const [text, , exit] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (exit !== 0) return [];
+    return parseUsage(text);
   } catch {
     return [];
   }
@@ -413,7 +428,14 @@ export function assessQuota(
   };
   if (account.length > 0) {
     if (severity(account, minRemaining, minRemaining) === "blocked") {
-      return { status: "blocked", ...verdict };
+      const accountBinding = bindingRow(account);
+      return {
+        status: "blocked",
+        pool: accountBinding.pool,
+        limit: accountBinding.limit,
+        remaining: accountBinding.remaining,
+        resets: accountBinding.resets,
+      };
     }
     const ownSeverity = severity(own, minRemaining, warnAt);
     if (ownSeverity === "blocked") return { status: "blocked", ...verdict };
@@ -497,7 +519,7 @@ export default {
   setup: async (ctx: any) => {
     if (process.env.AGY_DISABLE === "1" || ctx?.options?.disabled === true) return;
 
-    const models = fetchModels();
+    const models = await fetchModels();
     const inventory: ModelEntry[] =
       models.length > 0 ? models : FALLBACK_MODELS.map(([id, label]) => ({ id, label }));
     const config = await loadConfig(ctx?.options);
@@ -540,7 +562,7 @@ export default {
           context: any,
         ) => {
           const chosen = input.model || config.defaultModel || undefined;
-          const rows = fetchUsage();
+          const rows = await fetchUsage();
           const quota = input.skip_quota_gate
             ? ({ status: "unknown", reason: "the quota gate was skipped" } as const)
             : assessQuota(chosen, rows, config.usagePools, minRemaining, warnAt);
@@ -604,7 +626,7 @@ export default {
           additionalProperties: false,
         },
         execute: async (input: { model?: string }) => {
-          const rows = fetchUsage();
+          const rows = await fetchUsage();
           const lines =
             rows.length > 0
               ? rows.map(
@@ -645,7 +667,7 @@ export default {
           additionalProperties: false,
         },
         execute: async () => {
-          const live = fetchModels();
+          const live = await fetchModels();
           if (live.length === 0) {
             const fallback = inventory.map((m) => `${m.id}\t${m.label}`).join("\n");
             return { content: `agy models unavailable; cached inventory:\n${fallback}` };

@@ -9,6 +9,16 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-30
+
+### Fixed
+
+- Run `agy models` and `agy --print /usage` asynchronously with a 15 s timeout
+  instead of blocking the server event loop with `Bun.spawnSync`.
+- Report the blocking `Gemini Models` account pool (and its 0% remaining) when
+  it refuses a Gemini sub-pool call.
+- Check `await file.exists()` instead of `file.size` when loading `agy.jsonc`.
+
 ## [0.1.1] - 2026-12-30
 
 ### Changed
@@ -25,6 +35,7 @@
 - Independent `Gemini Models` and `Claude and GPT models` quota-pool gating,
   handling empty-reset quota rows cleanly.
 
-[Unreleased]: https://github.com/pngdeity/opencode-agy/compare/0.1.1...HEAD
+[Unreleased]: https://github.com/pngdeity/opencode-agy/compare/0.1.2...HEAD
+[0.1.2]: https://github.com/pngdeity/opencode-agy/commits/main
 [0.1.1]: https://github.com/pngdeity/opencode-agy/commits/main
 [0.1.0]: https://github.com/pngdeity/opencode-agy/commits/main
