@@ -2,33 +2,49 @@
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@pngdeity/opencode-agy",
   "version": "0.1.0",
-  "description": "OpenCode V2 plugin exposing one-shot prompts to the Google Antigravity CLI (agy) with model-aware timeouts and quota-pool gating",
+  "private": false,
   "type": "module",
+  "description": "OpenCode V2 plugin exposing one-shot prompts to the Google Antigravity CLI (agy) with model-aware timeouts and quota-pool gating",
+  "license": "MIT",
+  "author": "Nathan Somers",
+  "keywords": [
+    "opencode-plugin",
+    "opencode",
+    "agy",
+    "gemini",
+    "antigravity"
+  ],
+  "sideEffects": false,
+  "files": [
+    "index.ts",
+    "src/",
+    "!**/*.test.ts"
+  ],
   "main": "./index.ts",
   "exports": {
     ".": "./index.ts",
     "./server": "./index.ts"
   },
-  "files": [
-    "index.ts",
-    "src/",
-    "README.md",
-    "LICENSE"
-  ],
-  "scripts": {
-    "test": "bun test"
+  "engines": {
+    "node": ">=24",
+    "opencode": ">=2.0.0"
   },
-  "keywords": [
-    "opencode",
-    "opencode-plugin",
-    "agy",
-    "gemini",
-    "antigravity"
-  ],
-  "author": "Nathan Somers",
-  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/pngdeity/opencode-agy.git"
+  },
+  "homepage": "https://github.com/pngdeity/opencode-agy#readme",
+  "bugs": {
+    "url": "https://github.com/pngdeity/opencode-agy/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "bun test",
+    "prepack": "bun test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.0.0"
   }
 }

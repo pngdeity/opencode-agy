@@ -3,3 +3,16 @@ repos:
     rev: v8.30.0
     hooks:
       - id: gitleaks
+  - repo: local
+    hooks:
+      - id: biome-check
+        name: biome check
+        entry: bunx biome check --write
+        language: system
+        types_or: [javascript, jsx, typescript, tsx, json]
+        pass_filenames: false
+      - id: bun-test
+        name: bun test
+        entry: bun test
+        language: system
+        pass_filenames: false
