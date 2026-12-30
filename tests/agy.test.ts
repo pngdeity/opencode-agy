@@ -143,12 +143,26 @@ describe("getTimeout", () => {
   });
 
   test("a tiered family resolves by tier", () => {
-    expect(getTimeout("gemini-4-argon-low")).toBe(45);
-    expect(getTimeout("gemini-4-argon-medium")).toBe(60);
-    expect(getTimeout("gemini-4-argon-high")).toBe(75);
+    expect(getTimeout("gemini-4-neon-low")).toBe(60);
+    expect(getTimeout("gemini-4-neon-medium")).toBe(90);
+    expect(getTimeout("gemini-4-neon-high")).toBe(120);
+    expect(getTimeout("gemini-4-neon-xhigh")).toBe(180);
+    expect(getTimeout("gemini-4-carbon-low")).toBe(60);
+    expect(getTimeout("gemini-4-carbon-medium")).toBe(90);
+    expect(getTimeout("gemini-4-carbon-high")).toBe(120);
+    expect(getTimeout("gemini-helium-low")).toBe(30);
+    expect(getTimeout("gemini-helium-medium")).toBe(45);
+    expect(getTimeout("gemini-helium-high")).toBe(60);
+    expect(getTimeout("gemini-helium-xhigh")).toBe(90);
+    expect(getTimeout("gemini-4-hydrogen-low")).toBe(45);
+    expect(getTimeout("gemini-4-hydrogen-medium")).toBe(60);
+    expect(getTimeout("gemini-4-hydrogen-high")).toBe(90);
+    expect(getTimeout("gemini-4-hydrogen-xhigh")).toBe(120);
   });
 
   test("a tierless family resolves to its base", () => {
+    expect(getTimeout("gemini-pro-orchestrator-neon")).toBe(150);
+    expect(getTimeout("gemini-pro-orchestrator")).toBe(150);
     expect(getTimeout("claude-opus-5-5-high")).toBe(150);
     expect(getTimeout("gpt-oss-120b-medium")).toBe(90);
   });
@@ -263,8 +277,15 @@ describe("parseUsage", () => {
     expect(parseUsage("Pool\tLimit\t-5%\t2026-01-01")).toEqual([]);
   });
 
-  test("skips a row with no reset time", () => {
-    expect(parseUsage("Pool\tLimit\t40%\t  ")).toEqual([]);
+  test("preserves a 100% row with an empty reset time", () => {
+    expect(parseUsage("Claude and GPT models\tWeekly Limit Remaining\t100%\t")).toEqual([
+      {
+        pool: "Claude and GPT models",
+        limit: "Weekly Limit Remaining",
+        remaining: 100,
+        resets: "",
+      },
+    ]);
   });
 
   test("skips short and blank lines", () => {
@@ -273,9 +294,11 @@ describe("parseUsage", () => {
 });
 
 describe("usagePoolFor", () => {
-  test("Argon is its own pool, the other Gemini models share one", () => {
-    expect(usagePoolFor("gemini-4-argon-high", {})).toBe("Gemini 4 Argon");
-    expect(usagePoolFor("gemini-3.8-flash-high", {})).toBe("Gemini Models");
+  test("Gemini models share Gemini Models unless overridden", () => {
+    expect(usagePoolFor("gemini-4-neon-high", {})).toBe("Gemini Models");
+    expect(usagePoolFor("gemini-helium-high", {})).toBe("Gemini Models");
+    expect(usagePoolFor("gemini-4-carbon-high", {})).toBe("Gemini Models");
+    expect(usagePoolFor("gemini-4-hydrogen-high", {})).toBe("Gemini Models");
   });
 
   test("Claude and GPT models share one pool", () => {
@@ -284,9 +307,7 @@ describe("usagePoolFor", () => {
   });
 
   test("a config override wins over the rule table", () => {
-    expect(usagePoolFor("gemini-3.8-flash-high", { flash: "Gemini 4 Argon" })).toBe(
-      "Gemini 4 Argon",
-    );
+    expect(usagePoolFor("gemini-4-neon-high", { neon: "Gemini Custom" })).toBe("Gemini Custom");
   });
 
   test("an unknown family and an unset model resolve to null", () => {
@@ -298,58 +319,97 @@ describe("usagePoolFor", () => {
 describe("assessQuota", () => {
   const rows = parseUsage(USAGE);
 
-  test("a comfortable pool is ready and names its binding row", () => {
-    expect(assessQuota("gemini-4-argon-high", rows, {}, 0)).toEqual({
+  test("Claude and GPT models remain ready when Gemini Models is spent", () => {
+    const spentGemini = parseUsage(
+      [
+        "Gemini Models\tWeekly Limit Remaining\t0%\t2027-01-06T17:17:21Z",
+        "Gemini Models\tFive Hour Limit Remaining\t0%\t2026-12-30T20:03:00Z",
+        "Claude and GPT models\tWeekly Limit Remaining\t100%\t",
+        "Claude and GPT models\tFive Hour Limit Remaining\t100%\t",
+      ].join("\n"),
+    );
+    expect(assessQuota("claude-opus-5-5-high", spentGemini, {}, 0)).toEqual({
       status: "ready",
-      pool: "Gemini 4 Argon",
-      limit: "Gemini 4 Argon Weekly Limit",
-      remaining: 87,
-      resets: "2026-10-24T01:23:18Z",
+      pool: "Claude and GPT models",
+      limit: "Weekly Limit Remaining",
+      remaining: 100,
+      resets: "",
+    });
+    expect(assessQuota("claude-sonnet-5-5-high", spentGemini, {}, 0).status).toBe("ready");
+    expect(assessQuota("gemini-4-neon-high", spentGemini, {}, 0).status).toBe("blocked");
+  });
+
+  test("a comfortable pool is ready and names its binding row", () => {
+    expect(assessQuota("gemini-4-neon-high", rows, {}, 0)).toEqual({
+      status: "ready",
+      pool: "Gemini Models",
+      limit: "Five Hour Limit Remaining",
+      remaining: 95,
+      resets: "2026-10-17T06:29:23Z",
     });
   });
 
   test("the tighter of the own and account-wide rows binds", () => {
     const tight = parseUsage(`${USAGE}\nGemini Models\tWeekly Limit Remaining\t9%\tsoon`);
-    const verdict = assessQuota("gemini-3.8-flash-high", tight, {}, 0);
+    const verdict = assessQuota("gemini-4-neon-high", tight, {}, 0);
     expect(verdict.status).toBe("ready");
     expect(verdict.status !== "unknown" && verdict.remaining).toBe(9);
   });
 
   test("a pool below the minimum is blocked", () => {
-    const spent = parseUsage(`${USAGE}\nGemini 4 Argon\tGemini 4 Argon Weekly Limit\t0%\tsoon`);
-    expect(assessQuota("gemini-4-argon-high", spent, {}, 0).status).toBe("blocked");
+    const spent = parseUsage(`${USAGE}\nGemini Custom\tWeekly Limit\t0%\tsoon`);
+    expect(assessQuota("gemini-4-neon-high", spent, { neon: "Gemini Custom" }, 0).status).toBe(
+      "blocked",
+    );
   });
 
   test("a raised minimum refuses a pool that would otherwise be ready", () => {
-    expect(assessQuota("gemini-4-argon-high", rows, {}, 90).status).toBe("blocked");
+    expect(assessQuota("gemini-4-neon-high", rows, {}, 96).status).toBe("blocked");
   });
 
   test("the model's own pool under the warn line warns but does not refuse", () => {
-    const tired = parseUsage(`${USAGE}\nGemini 4 Argon\tGemini 4 Argon Weekly Limit\t12%\tsoon`);
-    expect(assessQuota("gemini-4-argon-high", tired, {}, 0, 20).status).toBe("warn");
-    expect(assessQuota("gemini-4-argon-high", tired, {}, 0, 0).status).toBe("ready");
+    const tired = parseUsage(`${USAGE}\nGemini Custom\tWeekly Limit\t12%\tsoon`);
+    expect(assessQuota("gemini-4-neon-high", tired, { neon: "Gemini Custom" }, 0, 20).status).toBe(
+      "warn",
+    );
+    expect(assessQuota("gemini-4-neon-high", tired, { neon: "Gemini Custom" }, 0, 0).status).toBe(
+      "ready",
+    );
   });
 
   test("the account pool under the floor refuses even when the model's pool is full", () => {
     const dry = parseUsage(`${USAGE}\nGemini Models\tFive Hour Limit Remaining\t0%\tsoon`);
-    const verdict = assessQuota("gemini-3.8-flash-high", dry, {}, 0, 20);
+    const verdict = assessQuota("gemini-4-neon-high", dry, {}, 0, 20);
     expect(verdict.status).toBe("blocked");
     expect(verdict.status !== "unknown" && verdict.pool).toBe("Gemini Models");
   });
 
+  test("a Gemini sub-pool is still blocked when Gemini Models is spent", () => {
+    const dry = parseUsage(
+      [
+        "Gemini Models\tFive Hour Limit Remaining\t0%\tsoon",
+        "Gemini Custom\tWeekly Limit\t80%\tlater",
+      ].join("\n"),
+    );
+    const verdict = assessQuota("gemini-4-neon-high", dry, { neon: "Gemini Custom" }, 0, 20);
+    expect(verdict.status).toBe("blocked");
+  });
+
   test("the account pool under the warn line warns", () => {
     const thin = parseUsage(`${USAGE}\nGemini Models\tFive Hour Limit Remaining\t8%\tsoon`);
-    expect(assessQuota("gemini-3.8-flash-high", thin, {}, 0, 20).status).toBe("warn");
-    expect(assessQuota("gemini-3.8-flash-high", thin, {}, 0, 5).status).toBe("ready");
+    expect(assessQuota("gemini-4-neon-high", thin, {}, 0, 20).status).toBe("warn");
+    expect(assessQuota("gemini-4-neon-high", thin, {}, 0, 5).status).toBe("ready");
   });
 
   test("a model row at the floor refuses even with the warn line raised", () => {
-    const spent = parseUsage(`${USAGE}\nGemini 4 Argon\tGemini 4 Argon Weekly Limit\t5%\tsoon`);
-    expect(assessQuota("gemini-4-argon-high", spent, {}, 10, 20).status).toBe("blocked");
+    const spent = parseUsage(`${USAGE}\nGemini Custom\tWeekly Limit\t5%\tsoon`);
+    expect(assessQuota("gemini-4-neon-high", spent, { neon: "Gemini Custom" }, 10, 20).status).toBe(
+      "blocked",
+    );
   });
 
   test("an empty table is unknown, never a refusal", () => {
-    expect(assessQuota("gemini-4-argon-high", [], {}, 0).status).toBe("unknown");
+    expect(assessQuota("gemini-4-neon-high", [], {}, 0).status).toBe("unknown");
   });
 
   test("a model matching no pool is unknown and says how to fix it", () => {
@@ -365,16 +425,16 @@ describe("assessQuota", () => {
 
   test("a named pool with no row is unknown, not a crash", () => {
     const partial = parseUsage("Claude and GPT models\tWeekly Limit Remaining\t100%\tsoon");
-    const verdict = assessQuota("gemini-4-argon-high", partial, {}, 0);
+    const verdict = assessQuota("gemini-4-neon-high", partial, {}, 0);
     expect(verdict.status).toBe("unknown");
-    expect(verdict.status === "unknown" && verdict.reason).toContain("Gemini 4 Argon");
+    expect(verdict.status === "unknown" && verdict.reason).toContain("Gemini Models");
   });
 });
 
 describe("options", () => {
   const catalogue = [
-    { id: "gemini-4-argon-high", label: "Argon" },
-    { id: "gemini-3.8-flash-high", label: "Flash" },
+    { id: "gemini-4-neon-high", label: "Neon" },
+    { id: "claude-sonnet-5-5-high", label: "Sonnet" },
   ];
 
   test("lists open pools and the models that are callable now", () => {
@@ -383,13 +443,13 @@ describe("options", () => {
     expect(lines).toContain(
       "Pools with room: Gemini Models (95%), Claude and GPT models (100%), Gemini 4 Argon (87%).",
     );
-    expect(lines).toContain("Models callable now: gemini-4-argon-high, gemini-3.8-flash-high.");
+    expect(lines).toContain("Models callable now: gemini-4-neon-high, claude-sonnet-5-5-high.");
   });
 
   test("says plainly when nothing is callable", () => {
     const spent = parseUsage(
       "Gemini Models\tFive Hour Limit Remaining\t0%\tsoon\n" +
-        "Gemini 4 Argon\tGemini 4 Argon Weekly Limit\t0%\tsoon",
+        "Claude and GPT models\tWeekly Limit Remaining\t0%\tsoon",
     );
     const lines = options(catalogue, spent, {}, 0);
     expect(lines).toContain("No pool has room.");
@@ -400,39 +460,55 @@ describe("options", () => {
 
 describe("gateMessage", () => {
   test("names the binding row, the fallbacks, and the escape hatch", () => {
-    const rows = parseUsage(`${USAGE}\nGemini 4 Argon\tGemini 4 Argon Weekly Limit\t0%\tsoon`);
-    const verdict = assessQuota("gemini-4-argon-high", rows, {}, 0);
+    const rows = parseUsage(`${USAGE}\nGemini Models\tFive Hour Limit Remaining\t0%\tsoon`);
+    const verdict = assessQuota("gemini-4-neon-high", rows, {}, 0);
     if (verdict.status !== "blocked") throw new Error("expected a blocked verdict");
     const message = gateMessage(
-      "gemini-4-argon-high",
-      "gemini-4-argon-high",
+      "gemini-4-neon-high",
+      "gemini-4-neon-high",
       verdict,
-      [{ id: "gemini-4-argon-high", label: "Argon" }],
+      [{ id: "gemini-4-neon-high", label: "Neon" }],
       rows,
       {},
       0,
     );
-    expect(message).toContain("agy refused: Gemini 4 Argon has 0%");
-    expect(message).toContain("Requested model: gemini-4-argon-high.");
+    expect(message).toContain("agy refused: Gemini Models has 0%");
+    expect(message).toContain("Requested model: gemini-4-neon-high.");
     expect(message).toContain("skip_quota_gate: true");
   });
 
   test("attributes the pool to the configured default when none was named", () => {
-    const rows = parseUsage(`${USAGE}\nGemini 4 Argon\tGemini 4 Argon Weekly Limit\t0%\tsoon`);
-    const verdict = assessQuota("gemini-4-argon-high", rows, {}, 0);
+    const rows = parseUsage(`${USAGE}\nGemini Models\tFive Hour Limit Remaining\t0%\tsoon`);
+    const verdict = assessQuota("gemini-4-neon-high", rows, {}, 0);
     if (verdict.status !== "blocked") throw new Error("expected a blocked verdict");
-    const message = gateMessage(undefined, "gemini-4-argon-high", verdict, [], rows, {}, 0);
-    expect(message).toContain("the configured default `gemini-4-argon-high` was resolved");
+    const message = gateMessage(undefined, "gemini-4-neon-high", verdict, [], rows, {}, 0);
+    expect(message).toContain("the configured default `gemini-4-neon-high` was resolved");
+  });
+
+  test("omits reset suffix when resets is empty", () => {
+    const rows = parseUsage("Claude and GPT models\tWeekly Limit Remaining\t0%\t");
+    const verdict = assessQuota("claude-sonnet-5-5-high", rows, {}, 0);
+    if (verdict.status !== "blocked") throw new Error("expected a blocked verdict");
+    const message = gateMessage(
+      "claude-sonnet-5-5-high",
+      "claude-sonnet-5-5-high",
+      verdict,
+      [],
+      rows,
+      {},
+      0,
+    );
+    expect(message).not.toContain("resets ");
   });
 });
 
 describe("warnMessage", () => {
   test("names the pool and says the call proceeded", () => {
-    const rows = parseUsage(`${USAGE}\nGemini 4 Argon\tGemini 4 Argon Weekly Limit\t12%\tsoon`);
-    const verdict = assessQuota("gemini-4-argon-high", rows, {}, 0, 20);
+    const rows = parseUsage(`${USAGE}\nGemini Models\tFive Hour Limit Remaining\t12%\tsoon`);
+    const verdict = assessQuota("gemini-4-neon-high", rows, {}, 0, 20);
     if (verdict.status !== "warn") throw new Error("expected a warn verdict");
     const message = warnMessage(verdict);
-    expect(message).toContain("Gemini 4 Argon has 12%");
+    expect(message).toContain("Gemini Models has 12%");
     expect(message).toContain("the call proceeded");
   });
 });
@@ -452,7 +528,9 @@ describe("setup gate", () => {
     process.env.PATH = "/nonexistent";
     const added: string[] = [];
     await agy.setup({
-      tool: { transform: (fn: (editor: any) => void) => fn({ add: (s: any) => added.push(s.name) }) },
+      tool: {
+        transform: (fn: (editor: any) => void) => fn({ add: (s: any) => added.push(s.name) }),
+      },
     });
     expect(added).toEqual([]);
   });
@@ -462,7 +540,9 @@ describe("setup gate", () => {
     process.env.PATH = "/nonexistent";
     const added: string[] = [];
     await agy.setup({
-      tool: { transform: (fn: (editor: any) => void) => fn({ add: (s: any) => added.push(s.name) }) },
+      tool: {
+        transform: (fn: (editor: any) => void) => fn({ add: (s: any) => added.push(s.name) }),
+      },
     });
     expect(added.sort()).toEqual(["agy", "agy_models", "agy_usage"]);
   });

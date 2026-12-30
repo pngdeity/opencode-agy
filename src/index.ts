@@ -19,19 +19,29 @@
 // inventory, no timeout table, and no tools.
 
 const FALLBACK_MODELS: [string, string][] = [
-  ["gemini-4-argon-low", "Gemini 4 Argon (Low)"],
-  ["gemini-4-argon-medium", "Gemini 4 Argon (Medium)"],
-  ["gemini-4-argon-high", "Gemini 4 Argon (High)"],
-  ["gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"],
-  ["gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"],
-  ["gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"],
+  ["gemini-4-neon-high", "Gemini Neon (High)"],
+  ["gemini-4-neon-xhigh", "Gemini Neon (XHigh)"],
+  ["gemini-4-neon-medium", "Gemini Neon (Medium)"],
+  ["gemini-4-neon-low", "Gemini Neon (Low)"],
+  ["gemini-4-carbon-medium", "Gemini Carbon (Medium)"],
+  ["gemini-4-carbon-high", "Gemini Carbon (High)"],
+  ["gemini-4-carbon-low", "Gemini Carbon (Low)"],
+  ["gemini-helium-high", "Gemini Helium (High)"],
+  ["gemini-helium-xhigh", "Gemini Helium (XHigh)"],
+  ["gemini-helium-medium", "Gemini Helium (Medium)"],
+  ["gemini-helium-low", "Gemini Helium (Low)"],
+  ["gemini-4-hydrogen-high", "Gemini Hydrogen (High)"],
+  ["gemini-4-hydrogen-xhigh", "Gemini Hydrogen (XHigh)"],
+  ["gemini-4-hydrogen-medium", "Gemini Hydrogen (Medium)"],
+  ["gemini-4-hydrogen-low", "Gemini Hydrogen (Low)"],
+  ["gemini-pro-orchestrator-neon", "Orchestrator (Neon)"],
+  ["gemini-pro-orchestrator", "Orchestrator (Carbon)"],
   ["claude-opus-5-5-low", "Claude Opus 5.5 (Low)"],
   ["claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"],
   ["claude-opus-5-5-high", "Claude Opus 5.5 (High)"],
   ["claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)"],
   ["claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)"],
   ["claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)"],
-  ["gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"],
 ];
 
 type ModelEntry = { id: string; label: string };
@@ -53,7 +63,6 @@ type UsageRow = { pool: string; limit: string; remaining: number; resets: string
 
 // Explicit per-model overrides of the `usagePools` substring map below.
 const POOL_RULES: [string, string][] = [
-  ["gemini-4-argon", "Gemini 4 Argon"],
   ["gpt-oss", "Claude and GPT models"],
   ["claude", "Claude and GPT models"],
   ["gemini", "Gemini Models"],
@@ -187,7 +196,6 @@ export function parseUsage(text: string): UsageRow[] {
     const remaining = Number(pct.slice(0, -1));
     if (!Number.isInteger(remaining) || remaining < 0 || remaining > 100) continue;
     const resets = rest.join("\t").trim();
-    if (!resets) continue;
     rows.push({ pool, limit, remaining, resets });
   }
   return rows;
@@ -286,8 +294,12 @@ const DEFAULT_TIMEOUT = 120;
 type TimeoutFamily = { match: string[]; tiers?: Record<string, number>; base?: number };
 
 const TIMEOUT_FAMILIES: TimeoutFamily[] = [
+  { match: ["orchestrator"], base: 150 },
+  { match: ["neon"], tiers: { xhigh: 180, high: 120, medium: 90, low: 60 }, base: 120 },
+  { match: ["carbon"], tiers: { high: 120, medium: 90, low: 60 }, base: 90 },
+  { match: ["helium"], tiers: { xhigh: 90, high: 60, medium: 45, low: 30 }, base: 60 },
+  { match: ["hydrogen"], tiers: { xhigh: 120, high: 90, medium: 60, low: 45 }, base: 90 },
   { match: ["flash"], tiers: { low: 30, medium: 45, high: 60 }, base: 60 },
-  { match: ["argon"], tiers: { low: 45, medium: 60, high: 75 }, base: 60 },
   { match: ["pro"], tiers: { low: 75, high: 90 }, base: 90 },
   { match: ["opus"], base: 150 },
   { match: ["sonnet"], base: 120 },
@@ -299,7 +311,8 @@ export function getTimeout(model?: string, explicit?: number): number {
   if (!model) return DEFAULT_TIMEOUT;
   for (const family of TIMEOUT_FAMILIES) {
     if (!family.match.some((needle) => model.includes(needle))) continue;
-    for (const [tier, seconds] of Object.entries(family.tiers ?? {})) {
+    const tiers = Object.entries(family.tiers ?? {}).sort(([a], [b]) => b.length - a.length);
+    for (const [tier, seconds] of tiers) {
       if (model.includes(tier)) return seconds;
     }
     return family.base ?? DEFAULT_TIMEOUT;
@@ -384,7 +397,9 @@ export function assessQuota(
     return { status: "unknown", reason: `no quota row for pool \`${pool}\`` };
   }
   const account =
-    own.length > 0 && pool === ACCOUNT_POOL ? [] : rows.filter((row) => row.pool === ACCOUNT_POOL);
+    pool !== ACCOUNT_POOL && pool.startsWith("Gemini ")
+      ? rows.filter((row) => row.pool === ACCOUNT_POOL)
+      : [];
   const scoped = own.length > 0 ? own : account;
   if (scoped.length === 0) {
     return { status: "unknown", reason: `no quota row for pool \`${pool}\`` };
@@ -408,6 +423,10 @@ export function assessQuota(
   return { status, ...verdict };
 }
 
+function formatReset(resets: string): string {
+  return resets ? `, resets ${resets}` : "";
+}
+
 export function gateMessage(
   requested: string | undefined,
   chosen: string | undefined,
@@ -419,7 +438,7 @@ export function gateMessage(
 ): string {
   return [
     `agy refused: ${quota.pool} has ${quota.remaining}% of the ${quota.limit} left ` +
-      `(minimum ${minRemaining}%), resets ${quota.resets}.`,
+      `(minimum ${minRemaining}%)${formatReset(quota.resets)}.`,
     requested
       ? `Requested model: ${requested}.`
       : `No model was named; the configured default \`${chosen}\` was resolved.`,
@@ -432,14 +451,14 @@ export function gateMessage(
 export function warnMessage(quota: Extract<Quota, { status: "warn" }>): string {
   return (
     `agy warning: ${quota.pool} has ${quota.remaining}% of the ${quota.limit} left ` +
-    `(warn line), resets ${quota.resets}; the account still has room, so the call proceeded.`
+    `(warn line)${formatReset(quota.resets)}; the account still has room, so the call proceeded.`
   );
 }
 
 function usageNote(quota: Quota): string {
   if (quota.status === "unknown") return `Quota unresolved: ${quota.reason}.`;
   if (quota.status === "blocked") return `Quota blocked: ${quota.pool} has ${quota.remaining}%.`;
-  return `${quota.pool} quota: ${quota.remaining}% of the ${quota.limit} left, resets ${quota.resets}.`;
+  return `${quota.pool} quota: ${quota.remaining}% of the ${quota.limit} left${formatReset(quota.resets)}.`;
 }
 
 function buildDescription(
@@ -466,10 +485,10 @@ function buildDescription(
     " configured model overrides), a call the account pool cannot fund fails as an error " +
     "naming the pool and its reset, and a call whose own pool is running low proceeds " +
     "with a warning. " +
-    "Quota pools are a billing tier, not a model: `Gemini 4 Argon` is its own pool, " +
-    "the other Gemini models share `Gemini Models`, and the Claude/GPT models share one " +
-    "pool, so a cheap model in a draining pool is as blocked as an expensive one — " +
-    "check `agy_usage` before choosing a heavy model for a long task."
+    "Quota pools are independent billing tiers, not models: Gemini models share `Gemini Models` " +
+    "and Claude/GPT models share `Claude and GPT models`, so a model in one pool can be used " +
+    "without spending the other pool's quota — check `agy_usage` before choosing a heavy model " +
+    "for a long task."
   );
 }
 
@@ -496,7 +515,7 @@ export default {
             model: {
               type: "string",
               description:
-                "Model ID from the `agy_models` tool (e.g. 'gemini-3.8-flash-high'). " +
+                "Model ID from the `agy_models` tool (e.g. 'gemini-4-neon-high' or 'claude-sonnet-5-5-high'). " +
                 "Omit to use the configured default, or agy's own default if none is set.",
             },
             timeout: {
@@ -588,7 +607,9 @@ export default {
           const rows = fetchUsage();
           const lines =
             rows.length > 0
-              ? rows.map((row) => `${row.pool}\t${row.limit}\t${row.remaining}%\t${row.resets}`)
+              ? rows.map(
+                  (row) => `${row.pool}\t${row.limit}\t${row.remaining}%\t${row.resets || "n/a"}`,
+                )
               : ["agy reported no quota table; the gate cannot be applied in this state"];
           lines.push("", "model\tpool\tremaining\tverdict\ttimeout");
           for (const model of inventory.map((m) => m.id)) {
