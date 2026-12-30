@@ -9,6 +9,13 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-30
+
+### Changed
+
+- First CI release published via npm OIDC trusted publishing with provenance
+  attestations.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added
@@ -18,5 +25,6 @@
 - Independent `Gemini Models` and `Claude and GPT models` quota-pool gating,
   handling empty-reset quota rows cleanly.
 
-[Unreleased]: https://github.com/pngdeity/opencode-agy/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/pngdeity/opencode-agy/compare/0.1.1...HEAD
+[0.1.1]: https://github.com/pngdeity/opencode-agy/commits/main
 [0.1.0]: https://github.com/pngdeity/opencode-agy/commits/main
